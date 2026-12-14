@@ -92,3 +92,23 @@ network tools, and a graphical file manager are not implemented by this first fo
 
 Python tests for memory persistence and seed validation are in
 `app/src/main/python/universal_ai/test_universal_ai.py`.
+
+
+## Tiny compiler and visual debugger
+
+The app includes a **Tiny IDE** panel for the EMU32 target. Open **Tiny IDE**, enter a program, and use **Compile**, **Step**, **Run**, and **Reset**.
+
+Example:
+
+```text
+let a = 7
+let b = 5
+let total = a + b
+halt
+```
+
+The compiler supports integer variables and expressions using `+`, `-`, `*`, `//`, and parentheses. It emits the existing EMU32 instructions, not a new CPU architecture.
+
+The debugger runs compiled bytes in an isolated instance of the same EMU32 CPU implementation. Its state view displays PC, cycle count, registers, last instruction, register changes, flags, assembly, and machine-code bytes. It does not alter the saved guest machine state.
+
+The first implementation is a small language subset (up to eight named variables and eight temporary registers). A fresh APK build and on-device validation are still required.
