@@ -167,3 +167,64 @@ def run_example(name: str) -> str:
 def snapshot_and_verify() -> str:
     snap = str(STATE.parent / "manual.emusys")
     return _cli(["snapshot", "--dir", str(STATE), "--out", snap]) + "\n" + _cli(["verify", snap, "--dir", str(STATE)])
+
+
+# Tiny compiler / visual debugger session (isolated EMU32 CPU, not the saved machine).
+DEBUGGER = None
+TINY_PROGRAM = None
+
+
+def tiny_compile(source: str) -> str:
+    """Compile tiny-language source and create a fresh visual-debugger session."""
+    global DEBUGGER, TINY_PROGRAM
+    import json
+    from universal_ai.tiny_compiler import TinyCompiler
+    from universal_ai.visual_debugger import VisualDebugger
+    try:
+        TINY_PROGRAM = TinyCompiler().compile(source)
+        DEBUGGER = VisualDebugger(TINY_PROGRAM.code)
+        return json.dumps({
+            "ok": True,
+            "assembly": TINY_PROGRAM.assembly,
+            "hex": TINY_PROGRAM.code.hex(),
+            "symbols": TINY_PROGRAM.symbols,
+            "state": DEBUGGER.state()
+        })
+    except Exception as exc:
+        DEBUGGER = None
+        TINY_PROGRAM = None
+        return json.dumps({"ok": False, "error": str(exc)})
+
+
+def tiny_step() -> str:
+    import json
+    if DEBUGGER is None:
+        return json.dumps({"ok": False, "error": "Compile a program first."})
+    row = DEBUGGER.step()
+    return json.dumps({"ok": True, "step": row, "state": DEBUGGER.state()})
+
+
+def tiny_run(limit: int = 1000) -> str:
+    import json
+    if DEBUGGER is None:
+        return json.dumps({"ok": False, "error": "Compile a program first."})
+    rows = DEBUGGER.run(max(1, min(int(limit), 10000)))
+    return json.dumps({"ok": True, "steps": rows, "state": DEBUGGER.state()})
+
+
+def tiny_state() -> str:
+    import json
+    if DEBUGGER is None:
+        return json.dumps({"ok": False, "error": "Compile a program first."})
+    return json.dumps({"ok": True, "state": DEBUGGER.state(),
+                       "assembly": TINY_PROGRAM.assembly if TINY_PROGRAM else ""})
+
+
+def tiny_reset() -> str:
+    import json
+    if TINY_PROGRAM is None:
+        return json.dumps({"ok": False, "error": "Compile a program first."})
+    from universal_ai.visual_debugger import VisualDebugger
+    global DEBUGGER
+    DEBUGGER = VisualDebugger(TINY_PROGRAM.code)
+    return tiny_state()
