@@ -63,3 +63,32 @@ $ANDROID_HOME/build-tools/35.0.0/apksigner verify --print-certs dist-apk/emulato
 `app/src/main/python/emulator_system/` is a copy of `/workspace/emulator-system/emulator_system` at `94f8125`.
 To pick up changes: re-copy that folder (drop `__pycache__`) and rebuild. `app/src/main/python/emusys_bridge.py` is the
 only Android-specific Python: it captures CLI output as text for the UI.
+
+
+## Universal AI foundation (Android-local)
+
+The Android terminal now includes a first local runtime under
+`app/src/main/python/universal_ai/`, without replacing the emulator core:
+
+- **Persistent local memory** stores JSON values in the app-private `files/universal_ai/memory/` directory.
+- **Local Seed Driver** loads version-1 JSON seed definitions and runs a deliberately limited set of operations:
+  `memory.set`, `memory.get`, `memory.delete`, `memory.list`, and `system.status`.
+- Seed definitions are declarative data. They are validated against an allowlist and are **not** executed as Python or shell code.
+- A bundled `welcome_seed.json` is loaded at startup.
+
+Type these commands in the app terminal:
+
+```text
+ai help
+ai memory set project universal-ai
+ai memory get project
+ai memory list
+ai seed list
+ai seed run welcome_seed
+```
+
+Memory is local to the app installation. Account login, cloud synchronization, a model-backed reasoning agent,
+network tools, and a graphical file manager are not implemented by this first foundation yet.
+
+Python tests for memory persistence and seed validation are in
+`app/src/main/python/universal_ai/test_universal_ai.py`.
