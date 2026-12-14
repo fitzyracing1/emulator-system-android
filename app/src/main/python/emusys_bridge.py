@@ -52,9 +52,9 @@ def _cli(argv: list[str]) -> str:
         except Exception:
             traceback.print_exc()
             rc = 1
-    result = out.getvalue().rstrip("\\n")
+    result = out.getvalue().rstrip("\n")
     if rc:
-        result += f"\\n[exit {rc}]"
+        result += f"\n[exit {rc}]"
     return result
 
 
@@ -83,14 +83,14 @@ def emusys(argline: str) -> str:
 
 def ai_help() -> str:
     return (
-        "Universal AI local commands:\\n"
-        "  ai memory list\\n"
-        "  ai memory get KEY\\n"
-        "  ai memory set KEY VALUE\\n"
-        "  ai memory delete KEY\\n"
-        "  ai seed list\\n"
-        "  ai seed load FILE.json\\n"
-        "  ai seed run SEED_ID\\n"
+        "Universal AI local commands:\n"
+        "  ai memory list\n"
+        "  ai memory get KEY\n"
+        "  ai memory set KEY VALUE\n"
+        "  ai memory delete KEY\n"
+        "  ai seed list\n"
+        "  ai seed load FILE.json\n"
+        "  ai seed run SEED_ID\n"
         "Seeds are declarative JSON; arbitrary Python/shell execution is not supported."
     )
 
@@ -123,7 +123,7 @@ def ai(line: str) -> str:
             return ai_help()
         action = args[1]
         if action == "list" and len(args) == 2:
-            return "\\n".join(SEEDS.list()) or "no seeds loaded"
+            return "\n".join(SEEDS.list()) or "no seeds loaded"
         if action == "load" and len(args) == 3:
             candidate = (AI_ROOT / "seeds" / args[2]).resolve()
             if candidate != (AI_ROOT / "seeds").resolve() and (AI_ROOT / "seeds").resolve() not in candidate.parents:
@@ -131,7 +131,7 @@ def ai(line: str) -> str:
             seed = SEEDS.load(candidate)
             return f"loaded seed: {seed['id']}"
         if action == "run" and len(args) == 3:
-            return "\\n".join(SEEDS.run(args[2]))
+            return "\n".join(SEEDS.run(args[2]))
         return ai_help()
     return ai_help()
 
@@ -166,4 +166,4 @@ def run_example(name: str) -> str:
 
 def snapshot_and_verify() -> str:
     snap = str(STATE.parent / "manual.emusys")
-    return _cli(["snapshot", "--dir", str(STATE), "--out", snap]) + "\\n" + _cli(["verify", snap, "--dir", str(STATE)])
+    return _cli(["snapshot", "--dir", str(STATE), "--out", snap]) + "\n" + _cli(["verify", snap, "--dir", str(STATE)])
