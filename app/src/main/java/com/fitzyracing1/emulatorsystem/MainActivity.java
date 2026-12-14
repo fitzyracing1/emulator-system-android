@@ -1,6 +1,7 @@
 package com.fitzyracing1.emulatorsystem;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.graphics.Color;
 import android.graphics.Typeface;
 import android.os.Bundle;
@@ -77,6 +78,7 @@ public class MainActivity extends Activity {
             addButton(buttons, c, v -> sendLine(c));
         }
         addButton(buttons, "Examples", this::showExamples);
+        addButton(buttons, "Tiny IDE", this::showTinyDebugger);
         addButton(buttons, "Screen", v -> run("emusys screen", () -> bridge.callAttr("screen").toString()));
         addButton(buttons, "Snapshot", v -> run("emusys snapshot + verify", () -> bridge.callAttr("snapshot_and_verify").toString()));
         addButton(buttons, "Reboot", v -> sendCli("boot"));
@@ -127,6 +129,127 @@ public class MainActivity extends Activity {
         root.addView(row);
 
         setContentView(root);
+    }
+
+
+    private void showTinyDebugger(View anchor) {
+        LinearLayout panel = new LinearLayout(this);
+        panel.setOrientation(LinearLayout.VERTICAL);
+        panel.setPadding(dp(12), dp(8), dp(12), dp(8));
+        panel.setBackgroundColor(BG);
+
+        TextView help = new TextView(this);
+        help.setText("Tiny language → EMU32 compiler → single-step CPU debugger\\nExample: let a = 7\\nlet b = 5\\nlet total = a + b\\nhalt");
+        help.setTextColor(GREEN);
+        help.setTypeface(Typeface.MONOSPACE);
+        panel.addView(help);
+
+        EditText source = new EditText(this);
+        source.setText("let a = 7\\nlet b = 5\\nlet total = a + b\\nhalt");
+        source.setTextColor(Color.WHITE);
+        source.setHintTextColor(Color.GRAY);
+        source.setTypeface(Typeface.MONOSPACE);
+        source.setGravity(Gravity.TOP | Gravity.START);
+        source.setMinLines(5);
+        source.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_MULTI_LINE | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        panel.addView(source, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, dp(150)));
+
+        TextView view = new TextView(this);
+        view.setTextColor(GREEN);
+        view.setTypeface(Typeface.MONOSPACE);
+        view.setTextSize(11);
+        view.setText("Compile a program to begin debugging.");
+        ScrollView viewScroll = new ScrollView(this);
+        viewScroll.addView(view);
+        panel.addView(viewScroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
+
+        LinearLayout actions = new LinearLayout(this);
+        actions.setOrientation(LinearLayout.HORIZONTAL);
+        Button compile = new Button(this); compile.setText("Compile");
+        Button step = new Button(this); step.setText("Step");
+        Button runAll = new Button(this); runAll.setText("Run");
+        Button reset = new Button(this); reset.setText("Reset");
+        actions.addView(compile); actions.addView(step); actions.addView(runAll); actions.addView(reset);
+        panel.addView(actions);
+
+        AlertDialog dialog = new AlertDialog.Builder(this)
+                .setTitle("Universal AI // Tiny IDE")
+                .setView(panel)
+                .setNegativeButton("Close", null)
+                .create();
+        compile.setOnClickListener(v -> tinyDebuggerAction("tiny_compile", new Object[]{source.getText().toString()}, view));
+        step.setOnClickListener(v -> tinyDebuggerAction("tiny_step", new Object[]{}, view));
+        runAll.setOnClickListener(v -> tinyDebuggerAction("tiny_run", new Object[]{1000}, view));
+        reset.setOnClickListener(v -> tinyDebuggerAction("tiny_reset", new Object[]{}, view));
+        dialog.show();
+        dialog.getWindow().setLayout((int)(getResources().getDisplayMetrics().widthPixels * 0.94), (int)(getResources().getDisplayMetrics().heightPixels * 0.86));
+    }
+
+    private void tinyDebuggerAction(String method, Object[] args, TextView target) {
+        if (bridge == null || busy) {
+            target.setText(bridge == null ? "Still booting." : "Wait for the current command to finish.");
+            return;
+        }
+        busy = true;
+        target.setText("Working...");
+        worker.execute(() -> {
+            String result;
+            try {
+                PyObject response = bridge.callAttr(method, args);
+                result = formatTinyDebug(response.toString());
+            } catch (Throwable t) {
+                result = "Debugger error: " + t;
+            }
+            final String text = result;
+            ui.post(() -> {
+                target.setText(text);
+                busy = false;
+            });
+        });
+    }
+
+    private String formatTinyDebug(String raw) {
+        try {
+            org.json.JSONObject root = new org.json.JSONObject(raw);
+            if (!root.optBoolean("ok", false)) return "ERROR\\n" + root.optString("error", raw);
+            org.json.JSONObject state = root.optJSONObject("state");
+            if (state == null) return raw;
+            StringBuilder b = new StringBuilder();
+            b.append("STATE: ").append(state.optString("state")).append("    PC: 0x")
+                    .append(Integer.toHexString(state.optInt("pc")).toUpperCase())
+                    .append("    CYCLES: ").append(state.optLong("cycles")).append("\\n\\n");
+            org.json.JSONObject regs = state.optJSONObject("registers");
+            if (regs != null) {
+                b.append("REGISTERS\\n");
+                for (int i = 0; i < 16; i++) {
+                    String key = "R" + i;
+                    b.append(String.format(java.util.Locale.US, "%-4s %10s   ", key, regs.optString(key, "0")));
+                    if ((i + 1) % 2 == 0) b.append("\\n");
+                }
+                b.append("SP   ").append(regs.optString("SP", "0")).append("\\n");
+            }
+            if (root.has("step")) {
+                org.json.JSONObject step = root.optJSONObject("step");
+                if (step != null) {
+                    b.append("\\nLAST INSTRUCTION\\n")
+                     .append(step.optString("instruction")).append("  @ 0x")
+                     .append(Integer.toHexString(step.optInt("pc")).toUpperCase())
+                     .append(" → 0x").append(Integer.toHexString(step.optInt("next_pc")).toUpperCase())
+                     .append("\\n");
+                    org.json.JSONObject changed = step.optJSONObject("registers");
+                    if (changed != null) b.append("CHANGES: ").append(changed.toString()).append("\\n");
+                    b.append("FLAGS: ").append(step.optInt("flags")).append("  STEP CYCLES: ").append(step.optInt("cycles")).append("\\n");
+                    if (step.has("fault") && !step.isNull("fault")) b.append("FAULT: ").append(step.optJSONObject("fault"));
+                }
+            }
+            if (root.has("assembly")) b.append("\\nASSEMBLY\\n").append(root.optString("assembly"));
+            if (root.has("hex")) b.append("\\nMACHINE CODE\\n").append(root.optString("hex"));
+            if (root.has("symbols")) b.append("\\nSYMBOLS\\n").append(root.optJSONObject("symbols"));
+            if (root.has("steps")) b.append("\\nEXECUTED STEPS: ").append(root.optJSONArray("steps").length());
+            return b.toString();
+        } catch (Exception e) {
+            return raw;
+        }
     }
 
     private void addButton(LinearLayout parent, String label, View.OnClickListener l) {
