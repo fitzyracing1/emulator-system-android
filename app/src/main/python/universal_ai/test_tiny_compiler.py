@@ -6,7 +6,7 @@ from universal_ai.visual_debugger import VisualDebugger
 
 class TinyCompilerTests(unittest.TestCase):
     def test_compile_and_step_arithmetic(self):
-        program = TinyCompiler().compile("let a = 7\\nlet b = 5\\nlet total = a + b\\nhalt")
+        program = TinyCompiler().compile("let a = 7\nlet b = 5\nlet total = a + b\nhalt")
         debugger = VisualDebugger(program.code)
         for _ in range(20):
             row = debugger.step()
