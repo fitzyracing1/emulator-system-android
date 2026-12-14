@@ -69,7 +69,7 @@ class TinyCompiler:
                 lines.append("HALT")
                 halted = True
                 continue
-            match = re.fullmatch(r"(?:let\\s+)?([A-Za-z_][A-Za-z0-9_]*)\\s*=\\s*(.+)", statement)
+            match = re.fullmatch(r"(?:let\s+)?([A-Za-z_][A-Za-z0-9_]*)\s*=\s*(.+)", statement)
             if not match:
                 raise CompileError(f"line {number}: expected 'let name = expression', 'name = expression', or 'halt'")
             name, expr = match.groups()
@@ -89,7 +89,7 @@ class TinyCompiler:
 
         if not halted:
             lines.append("HALT")
-        assembly = ".text\\n" + "\\n".join(lines) + "\\n"
+        assembly = ".text\n" + "\n".join(lines) + "\n"
         try:
             program = assemble_guest(assembly)
         except Exception as exc:
@@ -104,7 +104,7 @@ class TinyCompiler:
 
     @staticmethod
     def _is_literal(value: str) -> bool:
-        return bool(re.fullmatch(r"-?\\d+", value))
+        return bool(re.fullmatch(r"-?\d+", value))
 
     @staticmethod
     def _temp(variables: dict[str, int]) -> str:
