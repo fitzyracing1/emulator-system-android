@@ -3,12 +3,16 @@ package com.fitzyracing1.emulatorsystem;
 import android.app.Activity;
 import android.app.AlertDialog;
 import android.graphics.Color;
+import android.graphics.drawable.GradientDrawable;
 import android.graphics.Typeface;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
 import android.text.InputType;
 import android.view.Gravity;
+import android.view.WindowInsets;
+import android.view.WindowInsetsController;
 import android.view.KeyEvent;
 import android.view.View;
 import android.view.inputmethod.EditorInfo;
@@ -19,6 +23,9 @@ import android.widget.LinearLayout;
 import android.widget.PopupMenu;
 import android.widget.ScrollView;
 import android.widget.TextView;
+
+import android.content.Context;
+import android.view.inputmethod.InputMethodManager;
 
 import com.chaquo.python.PyObject;
 import com.chaquo.python.Python;
@@ -61,7 +68,27 @@ public class MainActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setBackgroundColor(BG);
-        root.setPadding(dp(6), dp(24), dp(6), dp(6));
+        final int base = dp(6);
+        root.setPadding(base, base + dp(18), base, base);
+        // Edge-to-edge (forced on Android 15+ / targetSdk 35): keep content clear of the status bar,
+        // navigation bar and the soft keyboard. On older Android versions adjustResize shrinks the
+        // window for the IME and the decor already fits the system bars, so those insets are 0 there.
+        root.setOnApplyWindowInsetsListener((v, insets) -> {
+            int l, t, r, b;
+            if (Build.VERSION.SDK_INT >= 30) {
+                android.graphics.Insets i = insets.getInsets(WindowInsets.Type.systemBars()
+                        | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                l = i.left; t = i.top; r = i.right; b = i.bottom;
+            } else {
+                l = insets.getSystemWindowInsetLeft();
+                t = insets.getSystemWindowInsetTop();
+                r = insets.getSystemWindowInsetRight();
+                b = insets.getSystemWindowInsetBottom();
+            }
+            v.setPadding(base + l, base + t, base + r, base + b);
+            if (scroll != null) scroll.post(() -> scroll.fullScroll(View.FOCUS_DOWN));
+            return insets;
+        });
 
         TextView title = new TextView(this);
         title.setText("emusys  //  System on an Emulator");
@@ -84,6 +111,7 @@ public class MainActivity extends Activity {
         addButton(buttons, "Reboot", v -> sendCli("boot"));
         addButton(buttons, "ROM", v -> sendCli("rom"));
         addButton(buttons, "Clear", v -> out.setText(""));
+        addButton(buttons, "Keyboard", v -> showKeyboard());
         HorizontalScrollView hs = new HorizontalScrollView(this);
         hs.addView(buttons);
         root.addView(hs);
@@ -94,6 +122,15 @@ public class MainActivity extends Activity {
         out.setTypeface(Typeface.MONOSPACE);
         out.setTextSize(11);
         out.setTextIsSelectable(true);
+        // A selectable TextView is focusable and would take focus away from the command line,
+        // so soft-keyboard typing would go nowhere. Keep it from holding focus.
+        out.setFocusable(false);
+        out.setFocusableInTouchMode(false);
+        // Tapping the output area brings up the keyboard for the command line.
+        out.setOnClickListener(v -> showKeyboard());
+        scroll.setOnClickListener(v -> showKeyboard());
+        scroll.setFocusable(false);
+        scroll.setFocusableInTouchMode(false);
         out.setPadding(dp(4), dp(4), dp(4), dp(4));
         scroll.addView(out);
         root.addView(scroll, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -112,6 +149,17 @@ public class MainActivity extends Activity {
         input.setHintTextColor(Color.GRAY);
         input.setHint("PING  |  SET name joshua  |  emusys rom");
         input.setTypeface(Typeface.MONOSPACE);
+        // Visible bordered box so the command line is obviously a place to tap and type.
+        GradientDrawable box = new GradientDrawable();
+        box.setColor(Color.rgb(0x16, 0x22, 0x16));
+        box.setStroke(dp(2), GREEN);
+        box.setCornerRadius(dp(6));
+        input.setBackground(box);
+        input.setPadding(dp(10), dp(10), dp(10), dp(10));
+        input.setMinHeight(dp(44));
+        input.setFocusable(true);
+        input.setFocusableInTouchMode(true);
+        input.setOnClickListener(v -> showKeyboard());
         input.setInputType(InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS | InputType.TYPE_TEXT_FLAG_CAP_CHARACTERS);
         input.setImeOptions(EditorInfo.IME_ACTION_SEND);
         input.setOnEditorActionListener((tv, id, ev) -> {
@@ -124,13 +172,48 @@ public class MainActivity extends Activity {
         row.addView(input, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
         Button send = new Button(this);
         send.setText("Send");
+        send.setFocusable(false);
         send.setOnClickListener(v -> submit());
         row.addView(send);
+        Button kbd = new Button(this);
+        kbd.setText("Keyboard");
+        kbd.setAllCaps(false);
+        kbd.setFocusable(false);
+        kbd.setOnClickListener(v -> showKeyboard());
+        row.addView(kbd);
         root.addView(row);
 
         setContentView(root);
+        root.requestApplyInsets();
+        input.requestFocus();
     }
 
+    /** Focus the command line and show the soft keyboard. */
+    private void showKeyboard() {
+        input.requestFocus();
+        input.post(() -> {
+            InputMethodManager imm = (InputMethodManager) getSystemService(Context.INPUT_METHOD_SERVICE);
+            if (imm != null) {
+                imm.showSoftInput(input, InputMethodManager.SHOW_IMPLICIT);
+            }
+            if (Build.VERSION.SDK_INT >= 30) {
+                WindowInsetsController c = input.getWindowInsetsController();
+                if (c != null) c.show(WindowInsets.Type.ime());
+            }
+        });
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean hasFocus) {
+        super.onWindowFocusChanged(hasFocus);
+        // Don't steal focus while the Tiny IDE dialog is open (its source editor needs it).
+        if (hasFocus && input != null && !input.hasFocus() && (tinyDialog == null || !tinyDialog.isShowing())) {
+            input.requestFocus();
+        }
+    }
+
+
+    private AlertDialog tinyDialog;
 
     private void showTinyDebugger(View anchor) {
         LinearLayout panel = new LinearLayout(this);
@@ -181,7 +264,25 @@ public class MainActivity extends Activity {
         step.setOnClickListener(v -> tinyDebuggerAction("tiny_step", new Object[]{}, view));
         runAll.setOnClickListener(v -> tinyDebuggerAction("tiny_run", new Object[]{1000}, view));
         reset.setOnClickListener(v -> tinyDebuggerAction("tiny_reset", new Object[]{}, view));
+        tinyDialog = dialog;
         dialog.show();
+        // Keep the IDE panel and its buttons clear of the system bars and the keyboard (edge-to-edge on Android 15+).
+        if (dialog.getWindow() != null) {
+            dialog.getWindow().setSoftInputMode(android.view.WindowManager.LayoutParams.SOFT_INPUT_ADJUST_RESIZE);
+            final View decor = dialog.getWindow().getDecorView();
+            decor.setOnApplyWindowInsetsListener((v, insets) -> {
+                if (Build.VERSION.SDK_INT >= 30) {
+                    android.graphics.Insets i = insets.getInsets(WindowInsets.Type.systemBars()
+                            | WindowInsets.Type.displayCutout() | WindowInsets.Type.ime());
+                    v.setPadding(i.left, i.top, i.right, i.bottom);
+                } else {
+                    v.setPadding(insets.getSystemWindowInsetLeft(), insets.getSystemWindowInsetTop(),
+                            insets.getSystemWindowInsetRight(), insets.getSystemWindowInsetBottom());
+                }
+                return insets;
+            });
+            decor.requestApplyInsets();
+        }
         dialog.getWindow().setLayout((int)(getResources().getDisplayMetrics().widthPixels * 0.94), (int)(getResources().getDisplayMetrics().heightPixels * 0.86));
     }
 
@@ -256,6 +357,7 @@ public class MainActivity extends Activity {
         Button b = new Button(this);
         b.setText(label);
         b.setAllCaps(false);
+        b.setFocusable(false); // tapping a toolbar button must not take focus from the command line
         b.setOnClickListener(l);
         parent.addView(b);
     }
