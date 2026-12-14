@@ -1,0 +1,10 @@
+{
+  "id": "welcome_seed",
+  "version": 1,
+  "description": "Initialize persistent memory and report local runtime status.",
+  "steps": [
+    {"op": "memory.set", "key": "universal_ai_initialized", "value": true},
+    {"op": "memory.get", "key": "universal_ai_initialized"},
+    {"op": "system.status"}
+  ]
+}
