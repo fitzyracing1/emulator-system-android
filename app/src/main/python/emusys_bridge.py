@@ -1,7 +1,4 @@
-"""Bridge between the Android UI and the unmodified emulator_system package.
-
-Every call returns plain text for the terminal view. Machine state lives in the app's private
-files dir (identity.json, disk.img, machine.emusys), exactly like `emusys --dir D` on a desktop."""
+"""Bridge between Android UI, emulator_system, and the Universal AI local runtime."""
 from __future__ import annotations
 
 import contextlib
@@ -11,16 +8,30 @@ import traceback
 from pathlib import Path
 
 from emulator_system import cli
+from universal_ai import LocalMemory, SeedDriver, SeedError
 
 STATE: Path | None = None
 ART: Path | None = None
+AI_ROOT: Path | None = None
+MEMORY: LocalMemory | None = None
+SEEDS: SeedDriver | None = None
 
 
 def setup(files_dir: str) -> str:
-    """Create the machine on first launch, otherwise cold-boot the saved one. Returns the screen text."""
-    global STATE, ART
-    STATE = Path(files_dir) / "machine"
-    ART = Path(files_dir) / "artifacts"
+    """Create or boot the guest and initialize persistent local AI services."""
+    global STATE, ART, AI_ROOT, MEMORY, SEEDS
+    base = Path(files_dir)
+    STATE = base / "machine"
+    ART = base / "artifacts"
+    AI_ROOT = base / "universal_ai"
+    MEMORY = LocalMemory(AI_ROOT / "memory")
+    SEEDS = SeedDriver(AI_ROOT / "seeds", MEMORY)
+    bundled = Path(__file__).resolve().parent / "universal_ai" / "welcome_seed.json"
+    if bundled.exists():
+        try:
+            SEEDS.load(bundled)
+        except SeedError:
+            pass
     if not (STATE / "machine.emusys").exists():
         return _cli(["init", "--dir", str(STATE)])
     return _cli(["boot", "--dir", str(STATE)])
@@ -41,14 +52,13 @@ def _cli(argv: list[str]) -> str:
         except Exception:
             traceback.print_exc()
             rc = 1
-    text = out.getvalue().rstrip("\n")
+    result = out.getvalue().rstrip("\\n")
     if rc:
-        text += f"\n[exit {rc}]"
-    return text
+        result += f"\\n[exit {rc}]"
+    return result
 
 
 def kernel(line: str) -> str:
-    """Send one raw line (PING, SET k v, GET k, LIST, EXEC hex ...) to the guest kernel over the virtual UART."""
     line = line.strip()
     if not line:
         return ""
@@ -56,7 +66,6 @@ def kernel(line: str) -> str:
 
 
 def emusys(argline: str) -> str:
-    """Run an `emusys` CLI subcommand. --dir is filled in for commands that take it."""
     argv = shlex.split(argline)
     if not argv:
         return cli.__doc__ or ""
@@ -72,13 +81,69 @@ def emusys(argline: str) -> str:
     return _cli(argv)
 
 
+def ai_help() -> str:
+    return (
+        "Universal AI local commands:\\n"
+        "  ai memory list\\n"
+        "  ai memory get KEY\\n"
+        "  ai memory set KEY VALUE\\n"
+        "  ai memory delete KEY\\n"
+        "  ai seed list\\n"
+        "  ai seed load FILE.json\\n"
+        "  ai seed run SEED_ID\\n"
+        "Seeds are declarative JSON; arbitrary Python/shell execution is not supported."
+    )
+
+
+def ai(line: str) -> str:
+    """Run a constrained local memory or seed-driver command."""
+    if MEMORY is None or SEEDS is None or AI_ROOT is None:
+        return "Universal AI is not initialized; restart the app."
+    args = shlex.split(line)
+    if not args or args[0] == "help":
+        return ai_help()
+    if args[0] == "memory":
+        if len(args) < 2:
+            return ai_help()
+        action = args[1]
+        if action == "list" and len(args) == 2:
+            return __import__("json").dumps(MEMORY.list(), ensure_ascii=False, indent=2)
+        if action == "get" and len(args) == 3:
+            value = MEMORY.get(args[2])
+            return f"{args[2]} = {value!r}"
+        if action == "set" and len(args) >= 4:
+            value = " ".join(args[3:])
+            MEMORY.set(args[2], value)
+            return f"stored {args[2]}"
+        if action == "delete" and len(args) == 3:
+            return f"deleted {args[2]}" if MEMORY.delete(args[2]) else f"not found: {args[2]}"
+        return ai_help()
+    if args[0] == "seed":
+        if len(args) < 2:
+            return ai_help()
+        action = args[1]
+        if action == "list" and len(args) == 2:
+            return "\\n".join(SEEDS.list()) or "no seeds loaded"
+        if action == "load" and len(args) == 3:
+            candidate = (AI_ROOT / "seeds" / args[2]).resolve()
+            if candidate != (AI_ROOT / "seeds").resolve() and (AI_ROOT / "seeds").resolve() not in candidate.parents:
+                return "seed path must remain inside the local seeds directory"
+            seed = SEEDS.load(candidate)
+            return f"loaded seed: {seed['id']}"
+        if action == "run" and len(args) == 3:
+            return "\\n".join(SEEDS.run(args[2]))
+        return ai_help()
+    return ai_help()
+
+
 def handle(line: str) -> str:
-    """Terminal input: `emusys ...` (or `!...`) runs a CLI subcommand, anything else goes to the kernel."""
     s = line.strip()
     if s.startswith("emusys"):
         return emusys(s[len("emusys"):])
     if s.startswith("!"):
         return emusys(s[1:])
+    if s == "ai" or s.startswith("ai "):
+        return ai(s[2:].strip())
     return kernel(s)
 
 
@@ -101,4 +166,4 @@ def run_example(name: str) -> str:
 
 def snapshot_and_verify() -> str:
     snap = str(STATE.parent / "manual.emusys")
-    return _cli(["snapshot", "--dir", str(STATE), "--out", snap]) + "\n" + _cli(["verify", snap, "--dir", str(STATE)])
+    return _cli(["snapshot", "--dir", str(STATE), "--out", snap]) + "\\n" + _cli(["verify", snap, "--dir", str(STATE)])
