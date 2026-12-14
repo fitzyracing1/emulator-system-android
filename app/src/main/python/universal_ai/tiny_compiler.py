@@ -5,8 +5,8 @@ Language v0:
   name = expression
   halt
 
-Expressions support integer literals, variables, +, -, *, // and parentheses.
-Each variable is assigned a virtual register R0..R15. Output is EMU32 machine code.
+Expressions: integer literals, variables, +, -, *, // and parentheses.
+R0-R7 hold variables; R8-R15 are temporary registers.
 """
 from __future__ import annotations
 
@@ -14,8 +14,6 @@ import ast
 import re
 from dataclasses import dataclass
 
-from emulator_system import isa
-from emulator_system.asm import assemble
 from emulator_system.system import assemble_guest
 
 
@@ -35,29 +33,48 @@ class TinyCompiler:
     def compile(self, source: str) -> TinyProgram:
         variables: dict[str, int] = {}
         lines: list[str] = []
+        free_temps = list(range(15, 7, -1))
         halted = False
 
-        def reg(name: str) -> str:
-            if name not in variables:
-                raise CompileError(f"unknown variable: {name}")
-            return f"R{variables[name]}"
+        def alloc_temp() -> str:
+            if not free_temps:
+                raise CompileError("expression is too deeply nested for the 8 temporary registers")
+            return f"R{free_temps.pop()}"
 
-        def expression(node: ast.AST) -> str:
+        def release(reg: str) -> None:
+            match = re.fullmatch(r"R([89]|1[0-5])", reg)
+            if match:
+                index = int(match.group(1))
+                if index not in free_temps:
+                    free_temps.append(index)
+
+        def emit_expr(node: ast.AST) -> str:
             if isinstance(node, ast.Constant) and isinstance(node.value, int) and not isinstance(node.value, bool):
-                return self._literal(node.value)
+                if not -(1 << 31) <= node.value < (1 << 31):
+                    raise CompileError("integer literal is outside signed 32-bit range")
+                target = alloc_temp()
+                lines.append(f"MOVI {target}, {node.value}")
+                return target
             if isinstance(node, ast.Name):
-                return reg(node.id)
+                if node.id not in variables:
+                    raise CompileError(f"unknown variable: {node.id}")
+                return f"R{variables[node.id]}"
             if isinstance(node, ast.UnaryOp) and isinstance(node.op, ast.USub):
                 if isinstance(node.operand, ast.Constant) and isinstance(node.operand.value, int):
-                    return self._literal(-node.operand.value)
+                    value = -node.operand.value
+                    if not -(1 << 31) <= value < (1 << 31):
+                        raise CompileError("integer literal is outside signed 32-bit range")
+                    target = alloc_temp()
+                    lines.append(f"MOVI {target}, {value}")
+                    return target
             if isinstance(node, ast.BinOp) and isinstance(node.op, (ast.Add, ast.Sub, ast.Mult, ast.FloorDiv)):
-                left, right = expression(node.left), expression(node.right)
-                target = self._temp(variables)
+                left = emit_expr(node.left)
+                right = emit_expr(node.right)
+                target = alloc_temp()
                 op = {ast.Add:"ADD", ast.Sub:"SUB", ast.Mult:"MUL", ast.FloorDiv:"DIV"}[type(node.op)]
-                lines.append(f"MOVI {target}, {left}" if self._is_literal(left) else f"MOV {target}, {left}")
-                rhs = self._temp(variables)
-                lines.append(f"MOVI {rhs}, {right}" if self._is_literal(right) else f"MOV {rhs}, {right}")
-                lines.append(f"{op} {target}, {target}, {rhs}")
+                lines.append(f"{op} {target}, {left}, {right}")
+                release(left)
+                release(right)
                 return target
             raise CompileError("unsupported expression; use integers, variables, +, -, *, // and parentheses")
 
@@ -77,15 +94,15 @@ class TinyCompiler:
                 tree = ast.parse(expr, mode="eval").body
             except SyntaxError as exc:
                 raise CompileError(f"line {number}: invalid expression") from exc
-            value = expression(tree)
             if name not in variables:
-                if len(variables) >= 16:
-                    raise CompileError("tiny target supports at most 16 named variables")
+                if len(variables) >= 8:
+                    raise CompileError("tiny target supports at most 8 named variables")
                 variables[name] = len(variables)
+            result = emit_expr(tree)
             destination = f"R{variables[name]}"
-            if value == destination:
-                continue
-            lines.append(f"MOVI {destination}, {value}" if self._is_literal(value) else f"MOV {destination}, {value}")
+            if result != destination:
+                lines.append(f"MOV {destination}, {result}")
+            release(result)
 
         if not halted:
             lines.append("HALT")
@@ -95,22 +112,3 @@ class TinyCompiler:
         except Exception as exc:
             raise CompileError(f"target assembly failed: {exc}") from exc
         return TinyProgram(source, assembly, program.code, dict(variables))
-
-    @staticmethod
-    def _literal(value: int) -> str:
-        if not -(1 << 31) <= value < (1 << 31):
-            raise CompileError("integer literal is outside signed 32-bit range")
-        return str(value)
-
-    @staticmethod
-    def _is_literal(value: str) -> bool:
-        return bool(re.fullmatch(r"-?\d+", value))
-
-    @staticmethod
-    def _temp(variables: dict[str, int]) -> str:
-        used = set(variables.values())
-        for i in range(15, -1, -1):
-            if i not in used:
-                variables[f"__tmp{i}"] = i
-                return f"R{i}"
-        raise CompileError("register pressure exceeded: expression needs more temporary registers")
